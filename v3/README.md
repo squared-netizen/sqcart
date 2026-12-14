@@ -146,6 +146,10 @@ a `std::expected` that does not turn into `bool` (ask `has_value()`). Its
 - `system`: errno where the system gave one; for a JSON code, sq.data's
   `JsonErrorCode`; else 0.
 
+The Virtual Cartridge Drive (sqdrive) uses the same codes: its own (its
+journal, its staging limit, its SQ-INF/ rule) are in the list too, so an
+app that uses both checks one kind of error.
+
 The entry's path is not copied in: the caller has it (it asked for it, or
 its loop is on it). `check()`'s report is a report, not an error: each
 finding keeps its text and its entry's path.

@@ -14,6 +14,7 @@ using namespace sq::cart::testing;
 static_assert(sizeof(Error) == 12);
 static_assert(kind(Code::zstd_broken) == Kind::malformed && kind(Code::case_collision) == Kind::path);
 static_assert(kind(Code::deleted) == Kind::not_found && kind(Code::busy_other_host) == Kind::busy);
+static_assert(kind(Code::journal_behind) == Kind::conflict && kind(Code::staging_full) == Kind::limit);
 
 int main() {
     check(std::string_view(Error{Code::digest_mismatch}.what()) == "the content does not match its digest", "an error's text is its code's");
