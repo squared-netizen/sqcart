@@ -326,6 +326,22 @@ int main() {
         std::filesystem::remove(owner);
     }
 
+    // A manifest a reader would refuse is refused at commit, and the
+    // cartridge stays as it was.
+    {
+        auto w = Writer::open(path, quick_options());
+        check(w.has_value(), "open for a bad manifest");
+        if (w.has_value()) {
+            const auto before = Archive::open(path)->commit().sequence;
+            check(w->put("SQ-INF/manifest.json", bytes(R"({"format":"squared-cartridge","format_version":2,"id":"x","version":"1","kind":"data"})")).has_value(),
+                  "a manifest of format_version 2 is staged");
+            auto c = w->commit();
+            check(!c.has_value() && c.error().code == Code::manifest_version, "commit refuses it");
+            check(Archive::open(path)->commit().sequence == before, "and the cartridge is as it was");
+        }
+    }
+    check(checks(path), "check finds nothing after a refused manifest");
+
     // Durable commits (sync on), for the flush calls themselves.
     {
         auto p = scratch("sync.sq");

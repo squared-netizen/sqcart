@@ -136,6 +136,18 @@ int main() {
         }
     }
 
+    // A manifest a reader would refuse: pack refuses it before the
+    // cartridge is made, so nothing is left behind.
+    {
+        const fs::path m = root() / "no-id";
+        write(m / "SQ-INF/manifest.json", R"({"format":"squared-cartridge","format_version":3,"version":"1","kind":"data"})");
+        write(m / "a.txt", "a");
+        const fs::path mc = root() / "no-id.sq";
+        auto refused = pack(m, mc, quick());
+        check(!refused.has_value() && refused.error().code == Code::manifest_fields, "pack refuses a manifest with no id");
+        check(!fs::exists(mc), "and leaves no cartridge behind");
+    }
+
     // leave_out: a folder and a file left out, a link under one not looked
     // at; a path outside the folder, or in SQ-INF, refused.
     {
