@@ -16,8 +16,8 @@ import std;
 import sq.cart;
 
 auto cart = sq::cart::Archive::open("world.sq");
-if (!cart) { std::println(std::cerr, "{}", cart.error().message); return 1; }
-if (auto e = cart->find("world/settlements/9001.json")) {
+if (!cart.has_value()) { std::println(std::cerr, "world.sq: {}", cart.error().what()); return 1; }
+if (auto e = cart->find("world/settlements/9001.json"); e.has_value()) {
     auto bytes = cart->read(*e);                 // verified against its digest
     auto part = cart->read_range(*e, 0, 4096);   // a chunked entry: only those chunks
 }
@@ -46,7 +46,7 @@ w->put("world/settlements/9001.json", record, {.dictionary = *id});
 
 Any number of ranges and resizes may be staged for one entry; they apply
 in the order given, and `size()` says what the entry's size will be. A
-second writer gets `Code::busy`; `discard()` drops what is staged. A
+second writer gets a code of `Kind::busy`; `discard()` drops what is staged. A
 commit that fails before its record is written cuts the file back to what
 it was.
 
@@ -83,7 +83,7 @@ Offline: everything else is in `../third_party`:
 
 | Partition | What |
 |---|---|
-| `:error` | `Code`, `Error`, `Result<T>` (std::expected) |
+| `:error` | `Code` and its `Kind`, `Error`, `Result<T>`: squared's shape (sq.errors), below |
 | `:bytes` | where the bytes are (pread on a file, or memory), little-endian fields, overflow-checked sums |
 | `:sha256` | SHA-256, and the entry digest's tree over 1 MiB leaves (§9.1) |
 | `:json` | I-JSON and RFC 8785, through sq.data |
@@ -125,8 +125,37 @@ something needs all of it: `entries()`, the content digest, `check()`
 (§12). On a cartridge of 100,000 entries: open 8 ms, a `find` 9 µs, the
 whole state 107 ms.
 
-`find()` returns the entry, or `Code::not_found`, or the error that stops
-it; `entries()` returns the live entries, or the error that stops them.
+`find()` returns the entry, or a code of `Kind::not_found` (`not_found`,
+or `deleted`), or the error that stops it; `entries()` returns the live
+entries, or the error that stops them.
+
+## Errors
+
+Every call that can fail returns `Result<T>`: squared's `sq.errors` shape,
+a `std::expected` that does not turn into `bool` (ask `has_value()`). Its
+`Error` is 12 bytes and owns nothing:
+
+- `code`: one code a failure (`Code::zstd_broken`, `Code::case_collision`,
+  about 170 in all, listed once in `src/error.cppm`); `what()` is its fixed
+  text.
+- `kind(code)`: the coarse class a caller decides on: `io`, `malformed`,
+  `unsupported`, `limit`, `path`, `json`, `integrity`, `not_found`, `busy`,
+  `conflict`.
+- `at`: the number it concerns: an entry's place in its commit's index, a
+  chunk's number, a dictionary's ID, a byte offset or a count; else 0.
+- `system`: errno where the system gave one; for a JSON code, sq.data's
+  `JsonErrorCode`; else 0.
+
+The entry's path is not copied in: the caller has it (it asked for it, or
+its loop is on it). `check()`'s report is a report, not an error: each
+finding keeps its text and its entry's path.
+
+```cpp
+if (auto bytes = cart->read(*e); !bytes.has_value()) {
+    log(e->path, bytes.error().what());                 // "a broken zstd frame"
+    if (kind(bytes.error().code) == sq::cart::Kind::integrity) quarantine(e->path);
+}
+```
 
 ## The tests
 

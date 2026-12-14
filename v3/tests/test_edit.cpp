@@ -52,11 +52,11 @@ bool checks(const std::filesystem::path& p) {
 
 std::optional<std::vector<std::byte>> read_back(const std::filesystem::path& p, std::string_view path) {
     auto a = Archive::open(p);
-    if (!a) return std::nullopt;
+    if (!a.has_value()) return std::nullopt;
     auto e = a->find(path);
-    if (!e) return std::nullopt;
+    if (!e.has_value()) return std::nullopt;
     auto bytes = a->read(*e);
-    if (!bytes) return std::nullopt;
+    if (!bytes.has_value()) return std::nullopt;
     return *bytes;
 }
 
@@ -72,12 +72,12 @@ struct Start {
 void start(const std::filesystem::path& p, std::initializer_list<Start> entries) {
     std::filesystem::remove(p);
     auto w = Writer::create(p, quick_options());
-    check(w.has_value(), w ? "create" : w.error().message);
-    if (!w) return;
+    check(w.has_value(), w.has_value() ? "create" : w.error().what());
+    if (!w.has_value()) return;
     static_cast<void>(w->put("SQ-INF/manifest.json", manifest()));
     for (const auto& e : entries) static_cast<void>(w->put(e.path, e.content, {.store = e.store}));
     auto c = w->commit();
-    check(c.has_value(), c ? "commit" : c.error().message);
+    check(c.has_value(), c.has_value() ? "commit" : c.error().what());
 }
 
 }  // namespace
@@ -106,7 +106,7 @@ int main() {
         std::ranges::copy(three, model.begin() + static_cast<std::ptrdiff_t>(3 * mib + 7));
         check(w->size("map.bin").value() == model.size(), "size() before the commit");
         auto c = w->commit();
-        check(c.has_value(), c ? "one commit takes them all" : c.error().message);
+        check(c.has_value(), c.has_value() ? "one commit takes them all" : c.error().what());
         check(read_back(p, "map.bin") == model, "they apply in the order given");
         auto a = Archive::open(p);
         const auto now = a->chunks(*a->find("map.bin")).value();
@@ -133,15 +133,15 @@ int main() {
             check(w->rename("note.txt", "a.txt").has_value(), "rename a small entry");
             check(w->rename("a.txt", "b.txt").has_value(), "and again before the commit");
             check(w->rename("b.txt", "old.txt").has_value(), "onto an entry, replacing it");
-            check(!w->rename("nothing", "x"), "renaming nothing is refused");
-            check(!w->rename("SQ-INF/manifest.json", "m.json"), "the manifest keeps its path");
-            check(!w->rename("old.txt", "../x"), "a bad path is refused");
+            check(!w->rename("nothing", "x").has_value(), "renaming nothing is refused");
+            check(!w->rename("SQ-INF/manifest.json", "m.json").has_value(), "the manifest keeps its path");
+            check(!w->rename("old.txt", "../x").has_value(), "a bad path is refused");
             auto c = w->commit();
-            check(c.has_value(), c ? "commit the renames" : c.error().message);
+            check(c.has_value(), c.has_value() ? "commit the renames" : c.error().what());
         }
         check(bytes_on_disk(p) - size_before < 4096, std::format("a 5 MiB rename writes records only ({} bytes)", bytes_on_disk(p) - size_before));
         auto a = Archive::open(p);
-        check(a && !a->find("big.bin") && !a->find("note.txt") && !a->find("a.txt") && !a->find("b.txt"), "the old names are gone");
+        check(a.has_value() && !a->find("big.bin").has_value() && !a->find("note.txt").has_value() && !a->find("a.txt").has_value() && !a->find("b.txt").has_value(), "the old names are gone");
         check(read_back(p, "moved/big.bin") == big && read_back(p, "old.txt") == small, "the new names read the old content");
         check(a->chunks(*a->find("moved/big.bin")).value().front().offset == big_run, "and name the old runs");
         check(checks(p), "check passes");
@@ -250,11 +250,11 @@ int main() {
         auto w = Writer::open(p, quick_options());
         check(w->put_file("big.bin", big_file, {.store = Store::chunked}).has_value(), "put_file, chunked");
         check(w->put_file("small.bin", small_file).has_value(), "put_file, small");
-        check(!w->put_file("none.bin", scratch("no-such-file")), "a missing file is refused at once");
-        check(!w->put_range("big.bin", 0, bytes("x")), "a range on a put_file before the commit is refused");
+        check(!w->put_file("none.bin", scratch("no-such-file")).has_value(), "a missing file is refused at once");
+        check(!w->put_range("big.bin", 0, bytes("x")).has_value(), "a range on a put_file before the commit is refused");
         check(w->size("big.bin").value() == big.size(), "size() of a put_file");
         auto c = w->commit();
-        check(c.has_value(), c ? "commit" : c.error().message);
+        check(c.has_value(), c.has_value() ? "commit" : c.error().what());
         check(read_back(p, "big.bin") == big && read_back(p, "small.bin") == small, "both read back");
         auto a = Archive::open(p);
         check(a->find("big.bin")->codec == Codec::chunked && a->find("big.bin")->digest == tree_hash(big), "streamed: chunked, its digest the whole content's");
@@ -278,20 +278,20 @@ int main() {
         start(p, {{"a.bin", pattern(200000, 12)}});
         auto w = Writer::open(p, quick_options());
         auto other = Writer::open(p, quick_options());
-        check(!other && other.error().code == Code::busy, "a second writer gets Code::busy");
+        check(!other.has_value() && kind(other.error().code) == Kind::busy, "a second writer gets Code::busy");
         auto free_compact = compact(p, quick_options());
-        check(!free_compact && free_compact.error().code == Code::busy, "and so does compact() from outside");
+        check(!free_compact.has_value() && kind(free_compact.error().code) == Kind::busy, "and so does compact() from outside");
         for (int i = 0; i < 3; ++i) {
             static_cast<void>(w->put("a.bin", pattern(200000, static_cast<unsigned>(20 + i))));
             static_cast<void>(w->commit());
         }
         const auto grown = bytes_on_disk(p);
-        check(!w->put("x", bytes("x")) || !w->compact(), "compact() refuses while something is staged");
+        check(!w->put("x", bytes("x")).has_value() || !w->compact().has_value(), "compact() refuses while something is staged");
         w->discard();
         auto c = w->compact();
-        check(c.has_value(), c ? "compact on the open writer" : c.error().message);
+        check(c.has_value(), c.has_value() ? "compact on the open writer" : c.error().what());
         check(bytes_on_disk(p) < grown, std::format("the file shrank ({} to {})", grown, bytes_on_disk(p)));
-        check(!Writer::open(p, quick_options()), "the lock is still held");
+        check(!Writer::open(p, quick_options()).has_value(), "the lock is still held");
         check(w->put("b.txt", bytes("after")).has_value() && w->commit().has_value(), "and the writer writes on");
         check(read_back(p, "b.txt") == bytes("after") && read_back(p, "a.bin") == pattern(200000, 22), "to the compacted file");
         check(checks(p), "check passes");
@@ -315,10 +315,10 @@ int main() {
             model.resize(4 * mib + 50);
             std::copy_n(source.begin() + 1000, mib, model.begin() + static_cast<std::ptrdiff_t>(3 * mib + 50));
             check(w->size("big.bin").value() == model.size(), "size() counts it");
-            check(!w->put_range_file("big.bin", 0, src, mib * 2, mib), "a range past the file's end is refused at once");
+            check(!w->put_range_file("big.bin", 0, src, mib * 2, mib).has_value(), "a range past the file's end is refused at once");
             check(w->put_range_file("small.bin", 100, src, 7, 300).has_value(), "on an entry that is not chunked");
             auto c = w->commit();
-            check(c.has_value(), c ? "commit" : c.error().message);
+            check(c.has_value(), c.has_value() ? "commit" : c.error().what());
         }
         check(read_back(p, "big.bin") == model, "the entry is the model");
         auto small = pattern(5000, 31);
@@ -330,7 +330,7 @@ int main() {
             check(w->put_range_file("big.bin", 0, src, 0, mib).has_value(), "stage a range");
             std::filesystem::resize_file(src, 100);  // the file changes before the commit
             auto c = w->commit();
-            check(!c && c.error().code == Code::io, "a file shorter at commit than when staged is refused");
+            check(!c.has_value() && kind(c.error().code) == Kind::io, "a file shorter at commit than when staged is refused");
             w->discard();
         }
         check(read_back(p, "big.bin") == model && checks(p), "and nothing changed");
@@ -345,11 +345,11 @@ int main() {
         static_cast<void>(w->put("xt_MARK.h", bytes("target")));
         static_cast<void>(w->put("xt_mark.h", bytes("match")));
         auto refused = w->commit();
-        check(!refused && refused.error().code == Code::path, "colliding paths are refused by default");
+        check(!refused.has_value() && kind(refused.error().code) == Kind::path, "colliding paths are refused by default");
         static_cast<void>(w->put("SQ-INF/manifest.json",
                                  bytes(R"({"case_sensitive":true,"format":"squared-cartridge","format_version":3,"id":"t","kind":"package","version":"1"})")));
         auto c = w->commit();
-        check(c.has_value(), c ? "and committed under case_sensitive" : c.error().message);
+        check(c.has_value(), c.has_value() ? "and committed under case_sensitive" : c.error().what());
         static_cast<void>(w->put("XT_MARK.h", bytes("a third")));
         check(w->commit().has_value(), "a later commit keeps to the committed manifest");
         check(read_back(p, "xt_mark.h") == bytes("match") && read_back(p, "XT_MARK.h") == bytes("a third"), "each reads as itself");
@@ -364,7 +364,7 @@ int main() {
         w->set_commit_time(1800000000123);
         static_cast<void>(w->put("t", bytes("t")));
         auto c = w->commit();
-        check(c && c->time == 1800000000123 && Archive::open(p)->commit().time == 1800000000123, "set_commit_time: the commit records it");
+        check(c.has_value() && c->time == 1800000000123 && Archive::open(p)->commit().time == 1800000000123, "set_commit_time: the commit records it");
     }
     return report("edit");
 }
