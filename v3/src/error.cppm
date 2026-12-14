@@ -77,6 +77,7 @@ enum class Kind : std::uint8_t {
     X(lock_take_failed, io, "cannot take the lock") \
     X(out_of_memory, io, "out of memory for zstd") \
     X(compress_failed, io, "zstd could not compress the content") \
+    X(journal_set_aside_failed, io, "cannot set a Drive journal aside") \
     /* malformed */ \
     X(malformed, malformed, "not a conforming 3.0 cartridge") \
     X(read_past_end, malformed, "a read past the end of the cartridge") \
@@ -159,6 +160,8 @@ enum class Kind : std::uint8_t {
     X(too_few_samples, malformed, "too few samples to train a dictionary on (8 at least; hundreds is better)") \
     X(training_failed, malformed, "zstd could not train a dictionary") \
     X(trained_wrong_id, malformed, "zstd trained a dictionary with another ID") \
+    X(journal_not_journal, malformed, "not a Drive journal") \
+    X(journal_header_crc, malformed, "a Drive journal's header does not match its CRC") \
     /* unsupported */ \
     X(unsupported, unsupported, "something this reader lacks") \
     X(major_version, unsupported, "a format major version this reader lacks") \
@@ -180,6 +183,7 @@ enum class Kind : std::uint8_t {
     X(file_too_large, limit, "a file past the size limit") \
     X(unchunked_limit, limit, "past 64 MiB an entry must be chunked") \
     X(fat_4gib, limit, "the cartridge would pass 4 GiB on a FAT file system (§10.6)") \
+    X(staging_full, limit, "the Drive holds as many changes as it may: commit first") \
     /* path */ \
     X(path, path, "a path that breaks §4.1") \
     X(path_empty, path, "an empty path") \
@@ -200,6 +204,7 @@ enum class Kind : std::uint8_t {
     X(keep_dot_folder, path, "keep: only a top-level folder named with a dot (.git)") \
     X(keep_no_folder, path, "keep: no such folder at the top") \
     X(leave_out_outside, path, "leave_out: only a path in the folder, outside SQ-INF") \
+    X(drive_sq_inf, path, "the Drive does not write or move files in SQ-INF/") \
     /* json */ \
     X(json, json, "JSON that is not I-JSON") \
     X(json_unwritable, json, "JSON that cannot be written in canonical form") \
@@ -226,7 +231,12 @@ enum class Kind : std::uint8_t {
     X(busy, busy, "the cartridge is being written by another process") \
     X(busy_other_host, busy, "the cartridge is held by a process on another host: only it can say it is gone") \
     /* conflict */ \
-    X(conflict, conflict, "the cartridge is not the state the caller built on")
+    X(conflict, conflict, "the cartridge is not the state the caller built on") \
+    X(journal_record_unparsed, conflict, "a Drive journal record that does not parse") \
+    X(journal_rename_missing, conflict, "a Drive journal renames a file that is not there") \
+    X(journal_base_missing, conflict, "a Drive journal's file builds on an entry the cartridge does not hold") \
+    X(journal_orphan_chunk, conflict, "a Drive journal chunk for no file") \
+    X(journal_behind, conflict, "a Drive journal made on an earlier commit: another writer committed since (mount with discard_journal to set it aside)")
 // clang-format on
 
 enum class Code : std::uint16_t {
