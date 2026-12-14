@@ -74,6 +74,7 @@ Offline: everything else is in `../third_party`:
 | | |
 |---|---|
 | `squared-data` | squared's JSON facade, `sq.data` (`../tools/vendor_squared_data.sh` copies it): sq.cart reads and writes JSON only through it |
+| `squared-errors` | squared's error shape, `sq.errors`, which sq.data's results carry (the same script copies it) |
 | `yyjson-0.12.0` | what sq.data parses with |
 | `zstd-1.5.7` | zstd: its decoder alone for readers, the whole library for the writer |
 | `monocypher-4.0.3` | Ed25519, from its optional file (§9.3, Appendix B.1) |
@@ -106,7 +107,7 @@ MiB at most) is read and verified whole first, as before.
 
 | Archive | Holds | Link for |
 |---|---|---|
-| `libsqcart.a` | sq.cart, sq.data, yyjson, Monocypher | both |
+| `libsqcart.a` | sq.cart, sq.data, sq.errors, yyjson, Monocypher | both |
 | `libsqcart-unzstd.a` | zstd's decoder | reading only |
 | `libsqcart-write.a` | sq.cart.write | writing |
 | `libsqcart-zstd.a` | all of zstd (its decoder too: never with `-unzstd`) | writing |
