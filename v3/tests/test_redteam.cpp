@@ -17,12 +17,12 @@ bool has(const CheckReport& r, Finding::Severity s, std::string_view words) {
 }
 
 /// Refused by the reader: at open, or when its whole state is asked for
-/// (entries(), §12), with `code` (or any code, when none is given).
-bool refused(const std::vector<std::byte>& file, std::optional<Code> code = std::nullopt) {
+/// (entries(), §12), with a code of `k` (or any code, when none is given).
+bool refused(const std::vector<std::byte>& file, std::optional<Kind> k = std::nullopt) {
     auto a = Archive::open_memory(file);
-    if (!a) return !code || a.error().code == *code;
+    if (!a.has_value()) return !k || kind(a.error().code) == *k;
     auto live = a->entries();
-    return !live && (!code || live.error().code == *code);
+    return !live.has_value() && (!k || kind(live.error().code) == *k);
 }
 
 std::vector<std::byte> quick() {
@@ -42,18 +42,18 @@ int main() {
         b.commit({{.path = "a", .content = bytes("two")}}, {.full = false});
         b.file()[4096 + 3] ^= std::byte{0xff};
         auto cart = Archive::open_memory(b.file());
-        check(cart && cart->commit().sequence == 1, "R1: a torn slot falls back to the other");
-        if (cart) check(text(*cart->read(*cart->find("a"))) == "one", "R1: and reads commit 1's state");
+        check(cart.has_value() && cart->commit().sequence == 1, "R1: a torn slot falls back to the other");
+        if (cart.has_value()) check(text(*cart->read(*cart->find("a"))) == "one", "R1: and reads commit 1's state");
         check(has(check_memory(b.file()), warning, "checksum fails"), "R1: check reports the torn slot");
         check(has(check_memory(b.file()), warning, "after the current commit"), "R1: and commit 2's bytes as trailing");
         b.file()[64 + 3] ^= std::byte{0xff};
-        check(!Archive::open_memory(b.file()), "R1: with both slots torn, it is refused");
+        check(!Archive::open_memory(b.file()).has_value(), "R1: with both slots torn, it is refused");
     }
     // R2: a required feature bit this reader does not know; an optional one is fine.
     {
         auto b = simple({}, {.features = std::uint64_t{1} << 5});
         auto r = Archive::open_memory(b.file());
-        check(!r && r.error().code == Code::unsupported, "R2: an unknown required feature is refused");
+        check(!r.has_value() && kind(r.error().code) == Kind::unsupported, "R2: an unknown required feature is refused");
         auto o = simple({}, {.features = std::uint64_t{1} << 40});
         check(Archive::open_memory(o.file()).has_value(), "R2: an unknown optional feature is not");
     }
@@ -61,38 +61,43 @@ int main() {
     {
         auto nosize = simple({{.path = "t", .content = quick(), .codec = Codec::zstd, .frame = bytes(text_nosize_zst)}});
         auto c = Archive::open_memory(nosize.file());
-        check(c && !c->read(*c->find("t")), "R5: a frame with no content size is refused");
+        check(c.has_value() && !c->read(*c->find("t")).has_value(), "R5: a frame with no content size is refused");
         auto extra = bytes(text_zst);
         extra.push_back(std::byte{0});
         auto trailing = simple({{.path = "t", .content = quick(), .codec = Codec::zstd, .frame = extra}});
         c = Archive::open_memory(trailing.file());
-        check(c && !c->read(*c->find("t")), "R5: bytes after the frame are refused");
+        check(c.has_value() && !c->read(*c->find("t")).has_value(), "R5: bytes after the frame are refused");
         auto skippable = bytes(text_zst);
         const std::uint8_t skip[] = {0x50, 0x2a, 0x4d, 0x18, 1, 0, 0, 0, 0x41};
         for (auto x : skip) skippable.push_back(static_cast<std::byte>(x));
         auto sk = simple({{.path = "t", .content = quick(), .codec = Codec::zstd, .frame = skippable}});
         c = Archive::open_memory(sk.file());
-        check(c && !c->read(*c->find("t")), "R5: a skippable frame after it is refused");
+        check(c.has_value() && !c->read(*c->find("t")).has_value(), "R5: a skippable frame after it is refused");
         auto wrong_size = simple({{.path = "t", .content = bytes("short"), .codec = Codec::zstd, .frame = bytes(text_zst)}});
         c = Archive::open_memory(wrong_size.file());
-        check(c && !c->read(*c->find("t")), "R5: a frame whose size is not the entry's is refused");
+        check(c.has_value() && !c->read(*c->find("t")).has_value(), "R5: a frame whose size is not the entry's is refused");
         ReadOptions tiny;
         tiny.limits.max_window_log = 10;
         auto good = simple({{.path = "t", .content = quick(), .codec = Codec::zstd, .frame = bytes(text_zst)}});
         c = Archive::open_memory(good.file(), tiny);
-        auto r = c ? c->read(*c->find("t")) : std::unexpected(Error{});
-        check(c && !r && r.error().code == Code::unsupported, "R5: a window past the reader's limit is refused");
+        auto r = c.has_value() ? c->read(*c->find("t")) : std::unexpected(Error{});
+        check(c.has_value() && !r.has_value() && kind(r.error().code) == Kind::unsupported, "R5: a window past the reader's limit is refused");
     }
     // R7: a frame for one dictionary, a record naming another; a dictionary missing.
     {
         auto b = simple({{.path = "SQ-INF/dictionaries/40000.zdict", .content = bytes(dict_40000), .flags = flag::dictionary},
                          {.path = "r", .content = bytes(record_json), .codec = Codec::zstd_dict, .frame = bytes(record_zst), .dictionary = 40001}});
         auto c = Archive::open_memory(b.file());
-        check(c && !c->read(*c->find("r")), "R7: a dictionary ID that is not the frame's is refused");
+        check(c.has_value() && !c->read(*c->find("r")).has_value(), "R7: a dictionary ID that is not the frame's is refused");
         auto m = simple({{.path = "r", .content = bytes(record_json), .codec = Codec::zstd_dict, .frame = bytes(record_zst), .dictionary = 40000}});
         c = Archive::open_memory(m.file());
-        check(c && !c->read(*c->find("r")), "R7: a missing dictionary is refused");
-        check(has(check_memory(m.file()), error, "no dictionary 40000"), "R7: check says which");
+        check(c.has_value() && !c->read(*c->find("r")).has_value(), "R7: a missing dictionary is refused");
+        check(has(check_memory(m.file()), error, "not in the cartridge (at 40000)"), "R7: check says which");
+        if (c.has_value()) {
+            auto missing = c->read(*c->find("r"));
+            check(!missing.has_value() && missing.error().code == Code::dictionary_missing && missing.error().at == 40000,
+                  "R7: the error is the missing dictionary's, at its ID");
+        }
     }
     // R9: a delta whose previous commit is after it.
     {
@@ -100,7 +105,7 @@ int main() {
         b.commit({{.path = "b", .content = bytes("y")}}, {.full = false, .edit_record = [](std::span<std::byte> r) {
                                                                for (int i = 0; i < 8; ++i) r[16 + i] = std::byte{0xff};
                                                            }});
-        check(!Archive::open_memory(b.file()), "R9: a previous commit after this one is refused");
+        check(!Archive::open_memory(b.file()).has_value(), "R9: a previous commit after this one is refused");
     }
     // R10: two entries partly over the same bytes.
     {
@@ -121,17 +126,17 @@ int main() {
     // R12 / §4.1: paths.
     for (const char* bad : {"../escape", "/abs", "a//b", "a/./b", "a\\b", "c:x", "tab\there", "cafe\u0301.txt"}) {
         auto b = simple({{.path = bad, .content = bytes("x")}});
-        check(refused(b.file(), Code::path), std::format("R12: the path \"{}\" is refused", bad));
+        check(refused(b.file(), Kind::path), std::format("R12: the path \"{}\" is refused", bad));
         auto a = Archive::open_memory(b.file());
-        auto e = a ? a->find(bad) : std::unexpected(Error{});
-        check(!e && e.error().code == Code::path, std::format("R12: and find(\"{}\") refuses its record", bad));
+        auto e = a.has_value() ? a->find(bad) : std::unexpected(Error{});
+        check(!e.has_value() && kind(e.error().code) == Kind::path, std::format("R12: and find(\"{}\") refuses its record", bad));
     }
     // R13: paths that collide on a case-insensitive file system.
     {
         auto b = simple({{.path = "Readme.md", .content = bytes("1")}, {.path = "README.md", .content = bytes("2")}});
-        check(refused(b.file(), Code::path), "R13: README.md and Readme.md collide");
+        check(refused(b.file(), Kind::path), "R13: README.md and Readme.md collide");
         auto s = simple({{.path = "straße", .content = bytes("1")}, {.path = "STRASSE", .content = bytes("2")}});
-        check(refused(s.file(), Code::path), "R13: straße and STRASSE collide");
+        check(refused(s.file(), Kind::path), "R13: straße and STRASSE collide");
         // A manifest that says case_sensitive: the paths stay distinct.
         Builder cs;
         cs.commit({{.path = "SQ-INF/manifest.json",
@@ -139,14 +144,14 @@ int main() {
                    {.path = "xt_MARK.h", .content = bytes("target")},
                    {.path = "xt_mark.h", .content = bytes("match")}});
         auto c = Archive::open_memory(cs.file());
-        check(c && c->entries() && c->entries()->size() == 3, "R13: a case_sensitive cartridge holds both");
-        check(c && text(*c->read(*c->find("xt_MARK.h"))) == "target" && text(*c->read(*c->find("xt_mark.h"))) == "match",
+        check(c.has_value() && c->entries().has_value() && c->entries()->size() == 3, "R13: a case_sensitive cartridge holds both");
+        check(c.has_value() && text(*c->read(*c->find("xt_MARK.h"))) == "target" && text(*c->read(*c->find("xt_mark.h"))) == "match",
               "R13: and reads each as itself");
         check(check_memory(cs.file()).ok(), "R13: check passes it");
         Builder bad;
         bad.commit({{.path = "SQ-INF/manifest.json",
                      .content = bytes(R"({"case_sensitive":"yes","format":"squared-cartridge","format_version":3,"id":"a","kind":"package","version":"1"})")}});
-        check(!Archive::open_memory(bad.file()), "R13: a case_sensitive that is not a boolean is refused");
+        check(!Archive::open_memory(bad.file()).has_value(), "R13: a case_sensitive that is not a boolean is refused");
     }
     // R19: a manifest that is not I-JSON.
     {
@@ -154,7 +159,7 @@ int main() {
         b.commit({{.path = "SQ-INF/manifest.json",
                    .content = bytes(R"({"format":"squared-cartridge","format_version":3,"kind":"data","id":"a","id":"b","version":"1"})")}});
         auto r = Archive::open_memory(b.file());
-        check(!r && r.error().code == Code::json, "R19: a manifest with a member twice is refused");
+        check(!r.has_value() && kind(r.error().code) == Kind::json, "R19: a manifest with a member twice is refused");
     }
     // R21: signatures.
     {
@@ -162,8 +167,8 @@ int main() {
         seed[1] = std::byte{42};
         auto b = simple({{.path = "a", .content = bytes("signed")}}, {.signing_seeds = {seed}, .signer = "Jesse"});
         auto c = Archive::open_memory(b.file());
-        auto sigs = c ? c->signatures() : std::unexpected(Error{});
-        check(sigs && sigs->size() == 1 && (*sigs)[0].state == SignatureState::valid && (*sigs)[0].signature.signer == "Jesse",
+        auto sigs = c.has_value() ? c->signatures() : std::unexpected(Error{});
+        check(sigs.has_value() && sigs->size() == 1 && (*sigs)[0].state == SignatureState::valid && (*sigs)[0].signature.signer == "Jesse",
               "R21: a valid signature verifies");
         check(check_memory(b.file()).signatures_valid == 1, "R21: check counts it");
         // The signer's name is signed: change it and the signature fails.
@@ -171,14 +176,14 @@ int main() {
         const std::uint64_t block = c->commit().signatures_offset;
         renamed[block + 4 + 4 + 32 + 8 + 4] = std::byte{'Z'};
         auto c2 = Archive::open_memory(renamed);
-        auto s2 = c2 ? c2->signatures() : std::unexpected(Error{});
-        check(s2 && (*s2)[0].state == SignatureState::invalid, "R21: a renamed signer breaks the signature");
+        auto s2 = c2.has_value() ? c2->signatures() : std::unexpected(Error{});
+        check(s2.has_value() && (*s2)[0].state == SignatureState::invalid, "R21: a renamed signer breaks the signature");
         check(has(check_memory(renamed), error, "invalid"), "R21: check reports an invalid signature");
         auto unknown = b.file();
         unknown[block + 4] = std::byte{9};
         auto c3 = Archive::open_memory(unknown);
-        auto s3 = c3 ? c3->signatures() : std::unexpected(Error{});
-        check(s3 && (*s3)[0].state == SignatureState::unknown_algorithm, "R21: an unknown algorithm is reported, not trusted");
+        auto s3 = c3.has_value() ? c3->signatures() : std::unexpected(Error{});
+        check(s3.has_value() && (*s3)[0].state == SignatureState::unknown_algorithm, "R21: an unknown algorithm is reported, not trusted");
     }
     // §9.2: a commit whose content digest is not its state's.
     {
@@ -191,8 +196,8 @@ int main() {
         auto b = simple({{.path = "a", .content = bytes("hello")}});
         b.file()[b.runs["a"]] = std::byte{'j'};
         auto c = Archive::open_memory(b.file());
-        auto r = c ? c->read(*c->find("a")) : std::unexpected(Error{});
-        check(!r && r.error().code == Code::integrity, "changed content is refused, not returned");
+        auto r = c.has_value() ? c->read(*c->find("a")) : std::unexpected(Error{});
+        check(!r.has_value() && kind(r.error().code) == Kind::integrity, "changed content is refused, not returned");
     }
     // §4.2: attributes not in canonical form are a warning; mappable must align.
     {
@@ -210,7 +215,7 @@ int main() {
     {
         Builder b;
         b.commit({{.path = "a", .content = bytes("x")}});
-        check(!Archive::open_memory(b.file()), "no manifest: refused");
+        check(!Archive::open_memory(b.file()).has_value(), "no manifest: refused");
         auto lie = simple({}, {.live_count = 7});
         check(refused(lie.file()), "a live count that lies: refused");
     }

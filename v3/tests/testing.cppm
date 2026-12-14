@@ -299,7 +299,7 @@ public:
             const auto meta = metadata_json(e);
             field(std::as_bytes(std::span(path)));
             field(e.digest);
-            field(std::as_bytes(std::span(meta ? *meta : std::string("?"))));
+            field(std::as_bytes(std::span(meta.has_value() ? *meta : std::string("?"))));
         }
         return h.finish();
     }

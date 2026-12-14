@@ -43,12 +43,12 @@ int main() {
     check(canonical_json(R"({ "b": [1, 2.50, 1e21, 1E-7], "a": {"z": 1, "y": "é"} })").value_or("?") ==
               "{\"a\":{\"y\":\"é\",\"z\":1},\"b\":[1,2.5,1e+21,1e-7]}",
           "canonical JSON");
-    check(!canonical_json(R"({"a":1,"a":2})"), "I-JSON: no member twice");
-    check(!canonical_json("9007199254740992"), "I-JSON: no integer past 2^53 - 1");
+    check(!canonical_json(R"({"a":1,"a":2})").has_value(), "I-JSON: no member twice");
+    check(!canonical_json("9007199254740992").has_value(), "I-JSON: no integer past 2^53 - 1");
     check(canonical_json("9007199254740991").value_or("?") == "9007199254740991", "I-JSON: 2^53 - 1 is fine");
-    check(!canonical_json("\xef\xbb\xbf{}"), "I-JSON: no byte order mark");
-    check(!canonical_json(R"("\ud800")"), "I-JSON: no lone surrogate");
-    check(!canonical_json("[[[[1]]]]", 3), "I-JSON: nesting limit");
+    check(!canonical_json("\xef\xbb\xbf{}").has_value(), "I-JSON: no byte order mark");
+    check(!canonical_json(R"("\ud800")").has_value(), "I-JSON: no lone surrogate");
+    check(!canonical_json("[[[[1]]]]", 3).has_value(), "I-JSON: nesting limit");
 
     // §4.1: Unicode full case folding.
     check(paths_collide("README.md", "readme.MD"), "ASCII case collides");

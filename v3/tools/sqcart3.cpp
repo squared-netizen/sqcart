@@ -59,12 +59,17 @@ int usage() {
     return 2;
 }
 
-int fail(const Error& e) {
-    std::println(std::cerr, "sqcart3: {}{}{}", e.entry ? *e.entry : "", e.entry ? ": " : "", e.message);
+/// An error, said about `about` (the file or entry the command named):
+/// its text, the number it is at, and the system's word for errno.
+int report(const Error& e, std::string_view about) {
+    std::string more;
+    if (e.at != 0) more += std::format(" (at {})", e.at);
+    if (e.system != 0 && kind(e.code) == Kind::io) more += std::format(": {}", std::strerror(e.system));
+    std::println(std::cerr, "sqcart3: {}{}{}{}", about, about.empty() ? "" : ": ", e.what(), more);
     return 1;
 }
 
-[[maybe_unused]] int fail(std::string_view message) {
+int fail(std::string_view message) {
     std::println(std::cerr, "sqcart3: {}", message);
     return 1;
 }
@@ -104,7 +109,7 @@ int read_commands(std::string_view cmd, const std::vector<std::string_view>& arg
         return r.ok() ? 0 : 1;
     }
     auto cart = Archive::open(file);
-    if (!cart) return fail(cart.error());
+    if (!cart.has_value()) return report(cart.error(), file.string());
     if (cmd == "unpack" && args.size() >= 3 && args.size() <= 5) {
         UnpackOptions o;
         for (std::size_t i = 3; i < args.size(); ++i) {
@@ -113,13 +118,13 @@ int read_commands(std::string_view cmd, const std::vector<std::string_view>& arg
             else return usage();
         }
         auto n = unpack(*cart, std::filesystem::path(args[2]), o);
-        if (!n) return fail(n.error());
+        if (!n.has_value()) return report(n.error(), file.string());
         std::println("{}: {} entries unpacked into {}", file.string(), *n, args[2]);
         return 0;
     }
     if (cmd == "ls" && args.size() == 2) {
         auto live = cart->entries();
-        if (!live) return fail(live.error());
+        if (!live.has_value()) return report(live.error(), file.string());
         for (const Entry& e : *live) {
             std::println("{} {:>12} {:<9} {}{}", letters(e.flags), e.size, codec(e.codec), e.path, e.title ? "  \"" + *e.title + "\"" : "");
         }
@@ -127,9 +132,9 @@ int read_commands(std::string_view cmd, const std::vector<std::string_view>& arg
     }
     if (cmd == "cat" && args.size() == 3) {
         const auto e = cart->find(args[2]);
-        if (!e) return fail(Error{Code::not_found, "no such entry", std::string(args[2])});
+        if (!e.has_value()) return report(e.error(), args[2]);
         auto bytes = cart->read(*e);
-        if (!bytes) return fail(bytes.error());
+        if (!bytes.has_value()) return report(bytes.error(), file.string());
         std::cout.write(reinterpret_cast<const char*>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
         return 0;
     }
@@ -141,7 +146,7 @@ int read_commands(std::string_view cmd, const std::vector<std::string_view>& arg
         std::println("digest      {}", to_hex(c.content_digest));
         std::println("file        {} bytes, {} trailing", cart->file_size(), cart->trailing_bytes());
         auto sigs = cart->signatures();
-        if (!sigs) return fail(sigs.error());
+        if (!sigs.has_value()) return report(sigs.error(), file.string());
         if (sigs->empty()) std::println("signatures  none (unsigned)");
         for (const SignatureCheck& s : *sigs) {
             std::println("signature   key {} {}{}: {}", to_hex(s.signature.key_id), s.signature.signer.empty() ? "" : "\"" + s.signature.signer + "\" ",
@@ -251,7 +256,7 @@ int write_commands(std::string_view cmd, const std::vector<std::string_view>& ar
         return 0;
     }
     if (cmd == "compact" && args.size() == 2) {
-        if (auto r = compact(file); !r) return fail(r.error());
+        if (auto r = compact(file); !r.has_value()) return report(r.error(), file.string());
         std::println("{}: compacted to {} bytes", file.string(), std::filesystem::file_size(file));
         return 0;
     }
@@ -275,7 +280,7 @@ int write_commands(std::string_view cmd, const std::vector<std::string_view>& ar
         WriteOptions wo;
         if (o->fast) wo.level = 3;
         auto c = pack(file, std::filesystem::path(args[2]), wo, {.drop_orphans = drop, .keep = std::move(keep), .leave_out = std::move(leave_out)}, std::move(key));
-        if (!c) return fail(c.error());
+        if (!c.has_value()) return report(c.error(), file.string());
         std::println("{}: packed into {}, {} entries{}", file.string(), args[2], c->live_count, c->signatures_length ? ", signed" : "");
         return 0;
     }
@@ -287,7 +292,7 @@ int write_commands(std::string_view cmd, const std::vector<std::string_view>& ar
     WriteOptions wo;
     if (o->fast) wo.level = 3;
     auto w = cmd == "new" ? Writer::create(file, wo) : Writer::open(file, wo);
-    if (!w) return fail(w.error());
+    if (!w.has_value()) return report(w.error(), file.string());
     if (o->key_file) {
         auto key = load_key(*o->key_file, o->signer);
         if (!key) return fail("not a key file: " + *o->key_file);
@@ -296,26 +301,26 @@ int write_commands(std::string_view cmd, const std::vector<std::string_view>& ar
     if (cmd == "new") {
         auto manifest = slurp(args[2]);
         if (!manifest) return fail("cannot read " + std::string(args[2]));
-        if (auto r = w->put("SQ-INF/manifest.json", *manifest, {.media_type = "application/json"}); !r) return fail(r.error());
+        if (auto r = w->put("SQ-INF/manifest.json", *manifest, {.media_type = "application/json"}); !r.has_value()) return report(r.error(), "SQ-INF/manifest.json");
     } else if (cmd == "put" && args[3] != "-") {
         // From a file: read at commit, 1 MiB at a time past 64 MiB.
-        if (auto r = w->put_file(std::string(args[2]), std::filesystem::path(args[3]), o->put); !r) return fail(r.error());
+        if (auto r = w->put_file(std::string(args[2]), std::filesystem::path(args[3]), o->put); !r.has_value()) return report(r.error(), args[2]);
     } else if (cmd == "put") {
         auto content = slurp(args[3]);
         if (!content) return fail("cannot read " + std::string(args[3]));
-        if (auto r = w->put(std::string(args[2]), *content, o->put); !r) return fail(r.error());
+        if (auto r = w->put(std::string(args[2]), *content, o->put); !r.has_value()) return report(r.error(), args[2]);
     } else if (cmd == "mv") {
-        if (auto r = w->rename(args[2], std::string(args[3])); !r) return fail(r.error());
+        if (auto r = w->rename(args[2], std::string(args[3])); !r.has_value()) return report(r.error(), args[2]);
     } else if (cmd == "truncate") {
         std::uint64_t size = 0;
         const auto t = args[3];
         if (std::from_chars(t.data(), t.data() + t.size(), size).ec != std::errc{}) return usage();
-        if (auto r = w->resize(args[2], size); !r) return fail(r.error());
+        if (auto r = w->resize(args[2], size); !r.has_value()) return report(r.error(), args[2]);
     } else {
-        if (auto r = w->remove(args[2]); !r) return fail(r.error());
+        if (auto r = w->remove(args[2]); !r.has_value()) return report(r.error(), args[2]);
     }
     auto c = w->commit();
-    if (!c) return fail(c.error());
+    if (!c.has_value()) return report(c.error(), file.string());
     std::println("{}: commit {} ({}), {} live entries{}", file.string(), c->sequence, c->index_kind == IndexKind::full ? "full" : "delta",
                  c->live_count, c->signatures_length ? ", signed" : "");
     return 0;

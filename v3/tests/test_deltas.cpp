@@ -24,15 +24,15 @@ int main() {
     b.commit({{.path = "c.txt", .content = bytes("new c"), .title = "See", .reuse_run = c_run}}, {.full = false});
 
     auto cart = Archive::open_memory(b.file());
-    check(cart.has_value(), cart ? "opens after three commits" : cart.error().message);
-    if (!cart) return report("deltas");
+    check(cart.has_value(), cart.has_value() ? "opens after three commits" : cart.error().what());
+    if (!cart.has_value()) return report("deltas");
     check(cart->commit().sequence == 3 && cart->commit().chain_length == 2, "commit 3, two deltas");
     check(cart->chain().size() == 3, "the chain reaches the full index");
     check(text(*cart->read(*cart->find("a.txt"))) == "second a", "a replaced entry reads its new content");
-    check(!cart->find("b.txt"), "a tombstone deletes");
+    check(!cart->find("b.txt").has_value(), "a tombstone deletes");
     const auto c = cart->find("c.txt");
-    check(c && c->title == "See" && c->offset == c_run, "a metadata-only change names the old run");
-    if (c) check(text(*cart->read(*c)) == "new c", "and reads it");
+    check(c.has_value() && c->title == "See" && c->offset == c_run, "a metadata-only change names the old run");
+    if (c.has_value()) check(text(*cart->read(*c)) == "new c", "and reads it");
     check(cart->entries()->size() == 3, "manifest, a and c are live");
     check(check_memory(b.file()).ok(), "check passes");
 
@@ -45,15 +45,15 @@ int main() {
     ReadOptions strict;
     strict.limits.max_delta_chain = 1;
     auto refused = Archive::open_memory(b.file(), strict);
-    check(!refused && refused.error().code == Code::limit, "a chain past the limit is refused");
+    check(!refused.has_value() && kind(refused.error().code) == Kind::limit, "a chain past the limit is refused");
 
     // A tombstone in a full index is refused (§3.5).
     Builder t;
     t.commit({{.path = "SQ-INF/manifest.json", .content = manifest()}, {.path = "gone", .tombstone = true}});
     {
         auto a = Archive::open_memory(t.file());
-        check(!a || !a->entries(), "a tombstone in a full index is refused");
-        check(!a || (!a->find("gone") && a->find("gone").error().code == Code::malformed), "and find() says why, not just not found");
+        check(!a.has_value() || !a->entries().has_value(), "a tombstone in a full index is refused");
+        check(!a.has_value() || (!a->find("gone").has_value() && kind(a->find("gone").error().code) == Kind::malformed), "and find() says why, not just not found");
     }
 
     // §3.6: a run may name data an earlier commit wrote, even one before the
@@ -64,14 +64,14 @@ int main() {
         f.commit({{.path = "SQ-INF/manifest.json", .content = manifest(), .reuse_run = f.runs["SQ-INF/manifest.json"]},
                   {.path = "a", .content = bytes("first a"), .reuse_run = a_run}});  // commit 2: full, naming commit 1's runs
         auto ok = Archive::open_memory(f.file());
-        check(ok && ok->chain().size() == 1 && ok->find("a") && *ok->read(*ok->find("a")) == bytes("first a"),
+        check(ok.has_value() && ok->chain().size() == 1 && ok->find("a").has_value() && *ok->read(*ok->find("a")) == bytes("first a"),
               "a full index naming data from a commit before it reads");
         auto g = simple({{.path = "a", .content = bytes("first a")}});
         const std::uint64_t g_index = Archive::open_memory(g.file())->commit().index_offset;
         g.commit({{.path = "SQ-INF/manifest.json", .content = manifest(), .reuse_run = g.runs["SQ-INF/manifest.json"]},
                   {.path = "a", .content = bytes("first a"), .reuse_run = g_index}});
         auto bad = Archive::open_memory(g.file());
-        check(bad && !bad->find("a") && bad->find("a").error().code == Code::malformed,
+        check(bad.has_value() && !bad->find("a").has_value() && kind(bad->find("a").error().code) == Kind::malformed,
               "a run pointing into an older commit's index is refused (all commits' regions are walked)");
     }
 
@@ -79,6 +79,6 @@ int main() {
     auto d = simple({{.path = "a", .content = bytes("x")}});
     d.commit({{.path = "b", .content = bytes("y")}},
              {.full = false, .edit_record = [](std::span<std::byte> r) { r[92] = std::byte{5}; }});
-    check(!Archive::open_memory(d.file()), "a chain length out of step is refused");
+    check(!Archive::open_memory(d.file()).has_value(), "a chain length out of step is refused");
     return report("deltas");
 }
