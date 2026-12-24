@@ -93,9 +93,13 @@ Offline: everything else is in `../third_party`:
 | `:archive` | `Archive`, `Entry`, `Commit`, signatures, and `check` |
 
 `sqcart3` is both on the command line: `check`, `ls`, `cat`, `info` and
-`unpack` to read; `new`, `put`, `rm`, `mv`, `truncate`, `compact`, `keygen`
-and `pack` to write
-(`--sign KEYFILE` signs a commit). `sqmake` also builds `sqcart3-read`, the
+`unpack` to read; `new`, `put`, `rm`, `mv`, `truncate`, `compact`, `keygen`,
+`pack` and `create` to write
+(`--sign KEYFILE` signs a commit). `create DIR` packs any folder into
+`DIR.sq`: a folder with no `SQ-INF/manifest.json` gets one in the cartridge
+(kind `folder`, id `local.DIR`, version `0.1.0`; `--kind`, `--id`,
+`--version`, `--title` change them), the folder itself left as it is;
+`pack DIR FILE --create` does the same (`docs/developer/plans/create.md`). `sqmake` also builds `sqcart3-read`, the
 read commands linked against the reading archives alone: it holds no zstd
 compressor.
 

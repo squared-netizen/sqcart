@@ -160,6 +160,9 @@ enum class Kind : std::uint8_t {
     X(too_few_samples, malformed, "too few samples to train a dictionary on (8 at least; hundreds is better)") \
     X(training_failed, malformed, "zstd could not train a dictionary") \
     X(trained_wrong_id, malformed, "zstd trained a dictionary with another ID") \
+    X(seed_kind, malformed, "a kind must be one segment: a-z first, then a-z, 0-9 or _") \
+    X(seed_id, malformed, "an id must be 2 to 8 dotted segments, each a-z first, then a-z, 0-9 or _") \
+    X(seed_version, malformed, "a version must be a semantic version (1.0.0, 0.2.0-alpha.1)") \
     X(journal_not_journal, malformed, "not a Drive journal") \
     X(journal_header_crc, malformed, "a Drive journal's header does not match its CRC") \
     /* unsupported */ \

@@ -549,6 +549,10 @@ and content that is a JSON array whose every element is a JSON object:
 ## 6. Exploded form
 
 A folder holding `SQ-INF/manifest.json` is a cartridge (2.0 §3.5, kept).
+A folder without one is packed by `sqcart create` (or `sqcart pack
+--create`), which writes a manifest for it into the cartridge (§7: kind,
+id and version from the folder's name unless given) and leaves the folder
+as it is.
 Its entries are the folder's regular files; there is no index, no codec
 and no commit, since the file system holds them. These are never
 entries:

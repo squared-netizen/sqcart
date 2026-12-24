@@ -19,6 +19,11 @@
 //   sqcart3 pack DIR FILE [--drop-orphans] [--keep .NAME]... [--leave-out PATH]...
 //                                      an exploded cartridge packed, as one commit; a top-level
 //                                      dot folder (.git) only when kept by name
+//   sqcart3 create DIR [FILE] [pack's options] [--kind K --id ID --version V --title T --case-sensitive]
+//                                      any folder packed: a manifest written for it into the
+//                                      cartridge (the folder left as it is) unless it has its
+//                                      own; FILE is DIR.sq beside the folder unless given
+//   sqcart3 pack DIR FILE --create ... pack, with create's manifest when the folder has none
 //   sqcart3 keygen KEYFILE             an Ed25519 signing key (a 32-byte seed, in hex, mode 0600)
 //
 // Options for new, put and rm:
@@ -50,7 +55,11 @@ int usage() {
                             "       sqcart3 mv FILE FROM TO [options]\n"
                             "       sqcart3 truncate FILE PATH SIZE [options]\n"
                             "       sqcart3 compact FILE\n"
-                            "       sqcart3 pack DIR FILE [--drop-orphans] [--keep .NAME]... [--leave-out PATH]... [--sign KEYFILE --signer NAME]\n"
+                            "       sqcart3 pack DIR FILE [--create] [--drop-orphans] [--keep .NAME]... [--leave-out PATH]... [--sign KEYFILE --signer NAME] [--fast]\n"
+                            "       sqcart3 create DIR [FILE] [pack's options]\n"
+                            "                      [--kind K --id ID --version V --title T --case-sensitive]\n"
+                            "         create, and pack --create: a folder with no SQ-INF/manifest.json gets one\n"
+                            "         (kind folder, id local.DIR, version 0.1.0, title DIR); FILE is DIR.sq\n"
                             "       sqcart3 keygen KEYFILE\n"
                             "options: --title T --author A --media-type M --flags rwxm\n"
                             "         --store auto|stored|zstd|chunked --sign KEYFILE --signer NAME --fast"
@@ -69,7 +78,7 @@ int report(const Error& e, std::string_view about) {
     return 1;
 }
 
-int fail(std::string_view message) {
+[[maybe_unused]] int fail(std::string_view message) {
     std::println(std::cerr, "sqcart3: {}", message);
     return 1;
 }
@@ -237,6 +246,120 @@ std::optional<SigningKey> load_key(const std::string& file, const std::string& s
     return SigningKey::from_seed(seed, signer);
 }
 
+/// pack, and create: pack with a manifest written for a folder that has
+/// none (pack --create the same), its output DIR.sq unless named.
+int pack_command(std::string_view cmd, const std::vector<std::string_view>& args) {
+    namespace fs = std::filesystem;
+    const fs::path folder(args[1]);
+    bool create = cmd == "create";
+    bool drop = false;
+    bool seed_flags = false;
+    SeedOptions seed;
+    std::vector<std::string> keep, leave_out;
+    std::vector<std::string_view> rest;
+    std::optional<fs::path> out;
+    std::size_t i = 2;
+    // pack's FILE is required; create's is optional, the first word that
+    // is not a switch.
+    if (cmd == "pack") {
+        out = fs::path(args[2]);
+        i = 3;
+    } else if (args.size() > 2 && !args[2].starts_with("--")) {
+        out = fs::path(args[2]);
+        i = 3;
+    }
+    for (; i < args.size(); ++i) {
+        const std::string_view a = args[i];
+        const bool has_value = i + 1 < args.size();
+        if (a == "--drop-orphans") {
+            drop = true;
+        } else if (a == "--create") {
+            create = true;
+        } else if (a == "--case-sensitive") {
+            seed.case_sensitive = seed_flags = true;
+        } else if (!has_value && (a == "--keep" || a == "--leave-out" || a == "--kind" || a == "--id" || a == "--version" || a == "--title")) {
+            return usage();
+        } else if (a == "--keep") {
+            keep.emplace_back(args[++i]);
+        } else if (a == "--leave-out") {
+            leave_out.emplace_back(args[++i]);
+        } else if (a == "--kind" || a == "--id" || a == "--version" || a == "--title") {
+            std::string& to = a == "--kind" ? seed.kind : a == "--id" ? seed.id : a == "--version" ? seed.version : seed.title;
+            to = std::string(args[++i]);
+            seed_flags = true;
+        } else {
+            rest.push_back(a);
+        }
+    }
+    const auto o = parse_options(rest);
+    if (!o) return usage();
+    if (seed_flags && !create) return fail("--kind, --id, --version, --title and --case-sensitive are for a new manifest: give --create too");
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(folder, ec))) return fail(folder.string() + ": not a folder");
+    const bool own = fs::exists(fs::symlink_status(folder / "SQ-INF" / "manifest.json", ec));
+    if (create && own && seed_flags) {
+        return fail(folder.string() + " has its own SQ-INF/manifest.json, packed as it is: --kind, --id, --version, --title and "
+                    "--case-sensitive are for a folder without one");
+    }
+    if (!out) {
+        const std::string name = folder_name(folder);
+        if (name.empty() || name == "." || name == "..") return fail("name the cartridge: sqcart3 create DIR FILE");
+        out = (fs::absolute(folder, ec).lexically_normal() / "..").lexically_normal() / (name + ".sq");
+        // Beside the folder, written as the folder was given.
+        fs::path given = folder.lexically_normal();
+        if (!given.has_filename()) given = given.parent_path();
+        if (given.has_parent_path() && given.filename() == name) out = given.parent_path() / (name + ".sq");
+        else if (given.filename() == name) out = fs::path(name + ".sq");
+    }
+    PackOptions po{.drop_orphans = drop, .keep = std::move(keep), .leave_out = std::move(leave_out)};
+    if (create && !own) {
+        auto text = seed_manifest(folder, seed);
+        if (!text.has_value()) return report(text.error(), folder.string());
+        po.seed = std::move(*text);
+    }
+    std::optional<SigningKey> key;
+    if (o->key_file) {
+        key = load_key(*o->key_file, o->signer);
+        if (!key) return fail("not a key file: " + *o->key_file);
+    }
+    WriteOptions wo;
+    if (o->fast) wo.level = 3;
+    // The top-level dot folders pack leaves out (§6), named, so none is
+    // left out unseen.
+    std::vector<std::string> dots;
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.starts_with(".") && fs::is_directory(it->symlink_status(ec)) &&
+            !std::ranges::contains(po.keep, name) && !std::ranges::any_of(po.leave_out, [&](const std::string& l) { return l == name || l == name + "/"; })) {
+            dots.push_back(name);
+        }
+    }
+    std::ranges::sort(dots);
+    const bool seeded = po.seed.has_value();
+    auto c = pack(folder, *out, wo, std::move(po), std::move(key));
+    if (!c.has_value()) {
+        if (c.error().code == Code::folder_not_cartridge) {
+            return fail(folder.string() + ": no SQ-INF/manifest.json; `sqcart3 create " + folder.string() +
+                        "` (or pack --create) writes one for it");
+        }
+        if (c.error().code == Code::case_collision && seeded) {
+            return fail(folder.string() + ": two paths that are one on a case-insensitive file system: give --case-sensitive "
+                        "to pack them for case-sensitive file systems only");
+        }
+        return report(c.error(), out->string());
+    }
+    std::println("{}: packed into {}, {} entries{}", folder.string(), out->string(), c->live_count, c->signatures_length ? ", signed" : "");
+    if (seeded) {
+        auto a = Archive::open(*out);
+        if (a.has_value()) {
+            const Manifest& m = a->manifest();
+            std::println("  a new manifest: kind {}, id {}, version {}", m.kind, m.id, m.version);
+        }
+    }
+    for (const std::string& d : dots) std::println("  left out {}/ (a top-level dot folder: --keep {} packs it)", d, d);
+    return 0;
+}
+
 int write_commands(std::string_view cmd, const std::vector<std::string_view>& args) {
     const std::filesystem::path file(args[1]);
     if (cmd == "keygen" && args.size() == 2) {
@@ -260,30 +383,7 @@ int write_commands(std::string_view cmd, const std::vector<std::string_view>& ar
         std::println("{}: compacted to {} bytes", file.string(), std::filesystem::file_size(file));
         return 0;
     }
-    if (cmd == "pack" && args.size() >= 3) {
-        bool drop = false;
-        std::vector<std::string> keep, leave_out;
-        std::vector<std::string_view> rest;
-        for (std::size_t i = 3; i < args.size(); ++i) {
-            if (args[i] == "--drop-orphans") drop = true;
-            else if (args[i] == "--keep" && i + 1 < args.size()) keep.emplace_back(args[++i]);
-            else if (args[i] == "--leave-out" && i + 1 < args.size()) leave_out.emplace_back(args[++i]);
-            else rest.push_back(args[i]);
-        }
-        const auto o = parse_options(rest);
-        if (!o) return usage();
-        std::optional<SigningKey> key;
-        if (o->key_file) {
-            key = load_key(*o->key_file, o->signer);
-            if (!key) return fail("not a key file: " + *o->key_file);
-        }
-        WriteOptions wo;
-        if (o->fast) wo.level = 3;
-        auto c = pack(file, std::filesystem::path(args[2]), wo, {.drop_orphans = drop, .keep = std::move(keep), .leave_out = std::move(leave_out)}, std::move(key));
-        if (!c.has_value()) return report(c.error(), file.string());
-        std::println("{}: packed into {}, {} entries{}", file.string(), args[2], c->live_count, c->signatures_length ? ", signed" : "");
-        return 0;
-    }
+    if ((cmd == "pack" && args.size() >= 3) || cmd == "create") return pack_command(cmd, args);
     const bool four = cmd == "put" || cmd == "mv" || cmd == "truncate";
     const std::size_t positional = four ? 4 : 3;
     if ((cmd != "new" && cmd != "put" && cmd != "rm" && !four) || args.size() < positional) return usage();
