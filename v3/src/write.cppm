@@ -884,7 +884,35 @@ struct PackOptions {
     /// them: what a consumer knows is made, not kept ("build", a workspace's
     /// output). Never in SQ-INF/, never with a "..".
     std::vector<std::string> leave_out;
+    /// The manifest to pack when the folder has none (seed_manifest()'s):
+    /// a plain folder packed as it is, the folder itself left unchanged. A
+    /// folder's own SQ-INF/manifest.json always wins over it.
+    std::optional<std::string> seed;
 };
+
+/// What seed_manifest() writes, each member left empty taken from the
+/// folder.
+struct SeedOptions {
+    std::string kind = "folder";
+    /// Empty: "local." and the folder's name, as an id segment.
+    std::string id;
+    std::string version = "0.1.0";
+    /// Empty: the folder's name.
+    std::string title;
+    /// Paths that collide under case folding allowed (§4.1).
+    bool case_sensitive = false;
+};
+
+/// A manifest for a plain folder (§7), as `sqcart create` writes it:
+/// format squared-cartridge, format_version 3, kind, id, version, tree "."
+/// and title, from `options` and the folder's name. Pretty-printed, so it
+/// reads well unpacked. A kind, id or version of the wrong shape is
+/// refused (seed_kind, seed_id, seed_version).
+Result<std::string> seed_manifest(const std::filesystem::path& folder, const SeedOptions& options = {});
+
+/// A folder's own name, for `.` and a trailing '/' too ("gitstuff/" gives
+/// "gitstuff"), as seed_manifest() and `sqcart create` name things.
+std::string folder_name(const std::filesystem::path& folder);
 
 /// Pack an exploded cartridge, `folder`, into a new cartridge, `out`, as one
 /// commit (§6): its regular files, with the metadata SQ-INF/entries.json
@@ -1515,12 +1543,122 @@ Result<PutOptions> exploded_options(const data::JsonValue& v, const std::string&
 
 }  // namespace
 
+namespace {
+
+bool segment(std::string_view s) {
+    if (s.empty() || s.front() < 'a' || s.front() > 'z') return false;
+    return std::ranges::all_of(s, [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
+}
+
+/// A name as an id segment (2.0 §5.2): lower case, a-z, 0-9 and _, one _
+/// for each run of anything else, a letter first.
+std::string as_segment(std::string_view raw) {
+    std::string out;
+    for (const char c : raw) {
+        const auto u = static_cast<unsigned char>(c);
+        if (u >= 'A' && u <= 'Z') out += static_cast<char>(u - 'A' + 'a');
+        else if ((u >= 'a' && u <= 'z') || (u >= '0' && u <= '9')) out += c;
+        else if (!out.empty() && out.back() != '_') out += '_';
+    }
+    while (!out.empty() && out.back() == '_') out.pop_back();
+    if (out.empty()) return "folder";
+    if (out.front() < 'a' || out.front() > 'z') out.insert(0, "x");
+    return out;
+}
+
+bool dotted_id(std::string_view id) {
+    std::size_t segments = 0;
+    for (const auto part : std::views::split(id, '.')) {
+        if (!segment(std::string_view(part.begin(), part.end()))) return false;
+        ++segments;
+    }
+    return segments >= 2 && segments <= 8;
+}
+
+/// SemVer 2.0.0: three numbers without leading zeros, then -pre and +build
+/// of dotted [0-9A-Za-z-] identifiers.
+bool semantic_version(std::string_view v) {
+    const auto number = [](std::string_view n) {
+        return !n.empty() && std::ranges::all_of(n, [](char c) { return c >= '0' && c <= '9'; }) && (n.size() == 1 || n.front() != '0');
+    };
+    const auto identifiers = [](std::string_view t) {
+        if (t.empty()) return false;
+        for (const auto part : std::views::split(t, '.')) {
+            const std::string_view p(part.begin(), part.end());
+            if (p.empty() || !std::ranges::all_of(p, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '-'; })) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::string_view core = v, build, pre;
+    if (const auto plus = core.find('+'); plus != std::string_view::npos) {
+        build = core.substr(plus + 1);
+        core = core.substr(0, plus);
+        if (!identifiers(build)) return false;
+    }
+    if (const auto dash = core.find('-'); dash != std::string_view::npos) {
+        pre = core.substr(dash + 1);
+        core = core.substr(0, dash);
+        if (!identifiers(pre)) return false;
+    }
+    std::size_t numbers = 0;
+    for (const auto part : std::views::split(core, '.')) {
+        if (!number(std::string_view(part.begin(), part.end()))) return false;
+        ++numbers;
+    }
+    return numbers == 3;
+}
+
+}  // namespace
+
+std::string folder_name(const std::filesystem::path& folder) {
+    std::error_code ec;
+    auto p = std::filesystem::absolute(folder, ec).lexically_normal();
+    if (ec) p = folder.lexically_normal();
+    if (!p.has_filename()) p = p.parent_path();  // "gitstuff/"
+    return p.filename().string();
+}
+
+Result<std::string> seed_manifest(const std::filesystem::path& folder, const SeedOptions& options) {
+    const std::string name = folder_name(folder);
+    const std::string id = options.id.empty() ? "local." + as_segment(name) : options.id;
+    if (!segment(options.kind)) return fail(Code::seed_kind);
+    if (!dotted_id(id)) return fail(Code::seed_id);
+    if (!semantic_version(options.version)) return fail(Code::seed_version);
+    data::JsonValue::Object m;
+    m.emplace("format", "squared-cartridge");
+    m.emplace("format_version", std::uint64_t{3});
+    m.emplace("kind", options.kind);
+    m.emplace("id", id);
+    m.emplace("version", options.version);
+    m.emplace("tree", ".");
+    // A name that is not UTF-8 is no title (the manifest is I-JSON).
+    if (const std::string title = options.title.empty() ? name : options.title; !title.empty() && valid_utf8(title)) {
+        m.emplace("title", title);
+    }
+    if (options.case_sensitive) m.emplace("case_sensitive", true);
+    data::JsonWriteOptions w;
+    w.pretty = true;
+    w.newline_at_end = true;
+    auto written = data::write_json(data::JsonValue(std::move(m)), w);
+    if (!written.has_value()) return fail(Code::json_unwritable, written.error().at, static_cast<int>(std::to_underlying(written.error().code)));
+    return std::move(*written);
+}
+
 Result<Commit> pack(const std::filesystem::path& folder, const std::filesystem::path& out, WriteOptions options,
                     PackOptions pack_options, std::optional<SigningKey> key) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (!fs::is_regular_file(fs::symlink_status(folder / "SQ-INF" / "manifest.json", ec))) {
-        return fail(Code::folder_not_cartridge);
+    const fs::path manifest_file = folder / "SQ-INF" / "manifest.json";
+    const auto manifest_status = fs::symlink_status(manifest_file, ec);
+    // Seeded: the folder has no manifest of its own, and the seed's is put.
+    bool seeded = false;
+    if (!fs::is_regular_file(manifest_status)) {
+        if (!pack_options.seed) return fail(Code::folder_not_cartridge);
+        if (!fs::is_directory(fs::symlink_status(folder, ec))) return fail(Code::not_a_folder);
+        if (fs::exists(manifest_status)) return fail(Code::not_a_file);  // a link, a folder
+        seeded = true;
     }
     // The metadata the file system cannot hold.
     std::map<std::string, PutOptions, std::less<>> metadata;
@@ -1609,12 +1747,21 @@ Result<Commit> pack(const std::filesystem::path& folder, const std::filesystem::
     }
     // The manifest as a reader reads it, before the cartridge is made: a
     // refused one leaves nothing behind.
-    auto manifest = read_file(folder / "SQ-INF" / "manifest.json");
+    std::optional<std::vector<std::byte>> manifest;
+    if (seeded) {
+        const auto b = std::as_bytes(std::span(*pack_options.seed));
+        manifest.emplace(b.begin(), b.end());
+    } else {
+        manifest = read_file(manifest_file);
+    }
     if (!manifest) return fail(Code::read_failed);
     if (auto m = manifest_of(*manifest, options.limits.max_json_depth); !m.has_value()) return fail(m.error());
     auto w = Writer::create(out, options);
     if (!w.has_value()) return std::unexpected(w.error());
     if (key) w->sign_with(std::move(*key));
+    if (seeded) {
+        if (auto r = w->put("SQ-INF/manifest.json", *manifest); !r.has_value()) return std::unexpected(r.error());
+    }
     for (const auto& [name, p] : files) {
         PutOptions o;
         if (auto m = metadata.find(name); m != metadata.end()) o = m->second;
