@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 //
-// sqcart3: format 3.0 on the command line.
+// sqcart3: format 3.0 on the command line. Built as sqcart3 (beside the
+// deprecated 2.0 tool's sources); installed as `sqcart` (sqterm's sqcart
+// package, squared-pg's bundle), so that is the name it says in its usage
+// and its errors: the command its user typed.
 //
 //   sqcart3 check FILE                 validate (§12): every entry read and verified
 //   sqcart3 ls FILE                    the live entries: flags, size, codec, path, title
@@ -45,22 +48,22 @@ using namespace sq::cart;
 namespace {
 
 int usage() {
-    std::println(std::cerr, "usage: sqcart3 check|ls|info FILE\n"
-                            "       sqcart3 cat FILE PATH\n"
-                            "       sqcart3 unpack FILE DIR [--merge] [--executable]\n"
+    std::println(std::cerr, "usage: sqcart check|ls|info FILE\n"
+                            "       sqcartcat FILE PATH\n"
+                            "       sqcartunpack FILE DIR [--merge] [--executable]\n"
 #ifndef SQCART3_READ_ONLY
-                            "       sqcart3 new FILE MANIFEST [options]\n"
-                            "       sqcart3 put FILE PATH SOURCE [options]\n"
-                            "       sqcart3 rm FILE PATH [options]\n"
-                            "       sqcart3 mv FILE FROM TO [options]\n"
-                            "       sqcart3 truncate FILE PATH SIZE [options]\n"
-                            "       sqcart3 compact FILE\n"
-                            "       sqcart3 pack DIR FILE [--create] [--drop-orphans] [--keep .NAME]... [--leave-out PATH]... [--sign KEYFILE --signer NAME] [--fast]\n"
-                            "       sqcart3 create DIR [FILE] [pack's options]\n"
-                            "                      [--kind K --id ID --version V --title T --case-sensitive]\n"
+                            "       sqcartnew FILE MANIFEST [options]\n"
+                            "       sqcartput FILE PATH SOURCE [options]\n"
+                            "       sqcartrm FILE PATH [options]\n"
+                            "       sqcartmv FILE FROM TO [options]\n"
+                            "       sqcarttruncate FILE PATH SIZE [options]\n"
+                            "       sqcartcompact FILE\n"
+                            "       sqcartpack DIR FILE [--create] [--drop-orphans] [--keep .NAME]... [--leave-out PATH]... [--sign KEYFILE --signer NAME] [--fast]\n"
+                            "       sqcart create DIR [FILE] [pack's options]\n"
+                            "                     [--kind K --id ID --version V --title T --case-sensitive]\n"
                             "         create, and pack --create: a folder with no SQ-INF/manifest.json gets one\n"
                             "         (kind folder, id local.DIR, version 0.1.0, title DIR); FILE is DIR.sq\n"
-                            "       sqcart3 keygen KEYFILE\n"
+                            "       sqcartkeygen KEYFILE\n"
                             "options: --title T --author A --media-type M --flags rwxm\n"
                             "         --store auto|stored|zstd|chunked --sign KEYFILE --signer NAME --fast"
 #endif
@@ -74,12 +77,12 @@ int report(const Error& e, std::string_view about) {
     std::string more;
     if (e.at != 0) more += std::format(" (at {})", e.at);
     if (e.system != 0 && kind(e.code) == Kind::io) more += std::format(": {}", std::strerror(e.system));
-    std::println(std::cerr, "sqcart3: {}{}{}{}", about, about.empty() ? "" : ": ", e.what(), more);
+    std::println(std::cerr, "sqcart: {}{}{}{}", about, about.empty() ? "" : ": ", e.what(), more);
     return 1;
 }
 
 [[maybe_unused]] int fail(std::string_view message) {
-    std::println(std::cerr, "sqcart3: {}", message);
+    std::println(std::cerr, "sqcart: {}", message);
     return 1;
 }
 
@@ -303,7 +306,7 @@ int pack_command(std::string_view cmd, const std::vector<std::string_view>& args
     }
     if (!out) {
         const std::string name = folder_name(folder);
-        if (name.empty() || name == "." || name == "..") return fail("name the cartridge: sqcart3 create DIR FILE");
+        if (name.empty() || name == "." || name == "..") return fail("name the cartridge: sqcart create DIR FILE");
         out = (fs::absolute(folder, ec).lexically_normal() / "..").lexically_normal() / (name + ".sq");
         // Beside the folder, written as the folder was given.
         fs::path given = folder.lexically_normal();
@@ -339,7 +342,7 @@ int pack_command(std::string_view cmd, const std::vector<std::string_view>& args
     auto c = pack(folder, *out, wo, std::move(po), std::move(key));
     if (!c.has_value()) {
         if (c.error().code == Code::folder_not_cartridge) {
-            return fail(folder.string() + ": no SQ-INF/manifest.json; `sqcart3 create " + folder.string() +
+            return fail(folder.string() + ": no SQ-INF/manifest.json; `sqcart create " + folder.string() +
                         "` (or pack --create) writes one for it");
         }
         if (c.error().code == Code::case_collision && seeded) {
