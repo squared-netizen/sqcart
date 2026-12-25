@@ -8,8 +8,8 @@ Squared .sq cartridges will act as high-capacity, high-performance data containe
 
 **[`v3/`](v3/README.md) is sqcart**: the [Squared Cartridge Specification
 3.0](docs/developer/specs/sq-cartridge-3.0.md) as C++23 modules (`sq.cart`,
-`sq.cart.write`), and its tool, `sqcart3` (installed as `sqcart` by the
-squared-pg package). Every squared tool and app uses it: sqpg, square,
+`sq.cart.write`), and its tool, `sqcart3`, installed as `sqcart` by sqterm's
+sqcart package (`pkg install sqcart`, in sqterm and sqIDE). Every squared tool and app uses it: sqpg, square,
 sqdrive, pkg, sqterm and sqIDE vendor `v3/` and nothing else.
 
 ```sh

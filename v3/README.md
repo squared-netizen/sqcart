@@ -92,7 +92,8 @@ Offline: everything else is in `../third_party`:
 | `:ed25519` | verification that refuses non-canonical encodings (§9.3) |
 | `:archive` | `Archive`, `Entry`, `Commit`, signatures, and `check` |
 
-`sqcart3` is both on the command line: `check`, `ls`, `cat`, `info` and
+`sqcart3` is both on the command line (installed as `sqcart`, the name it
+says in its usage and errors: `pkg install sqcart`): `check`, `ls`, `cat`, `info` and
 `unpack` to read; `new`, `put`, `rm`, `mv`, `truncate`, `compact`, `keygen`,
 `pack` and `create` to write
 (`--sign KEYFILE` signs a commit). `create DIR` packs any folder into
